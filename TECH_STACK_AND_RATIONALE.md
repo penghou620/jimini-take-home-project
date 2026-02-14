@@ -77,13 +77,13 @@ This document defines the proposed technical stack for the Jimini Health take-ho
 - Keeps business logic independent from storage implementation.
 - Enables clean transition to Postgres without route rewrites.
 
-## SQLAlchemy + Alembic (planned DB path)
-**Why**
-- Industry-standard ORM + migrations.
-- Reviewer-friendly migration and schema evolution story.
+## Production note (future phase)
+**Why not in this phase**
+- Database support is explicitly out of scope for this project phase.
+- Prioritizing in-memory repository keeps delivery focused and avoids premature complexity.
 
-**Trade-offs**
-- Slight upfront complexity vs. direct SQL for a small task.
+**Production path (future)**
+- SQLAlchemy + Alembic will be the preferred production stack for persistence and schema migrations when DB support is required.
 
 ---
 
@@ -176,7 +176,7 @@ This document defines the proposed technical stack for the Jimini Health take-ho
 - **Dependency mgmt:** uv
 - **Env/secrets:** direnv + `.env` (`.env.example` tracked)
 - **Validation/contracts:** Pydantic
-- **Data layer:** Repository abstraction (in-memory first), SQLAlchemy + Alembic path
+- **Data layer:** Repository abstraction (in-memory only for this phase); SQLAlchemy + Alembic planned for production phase
 - **Testing:** pytest + Flask test client + coverage
 - **Quality:** Ruff, optional mypy, pre-commit
 - **Runtime:** gunicorn, structured logs, request IDs, `/health`
