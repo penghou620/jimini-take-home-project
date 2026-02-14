@@ -4,7 +4,7 @@
 
 Purpose: lock implementation decisions before coding so scope is clear, testable, and review-friendly within the time box.
 
-> Note on scope: this document includes a few **intentional enhancements beyond the original take-home requirements** (pagination, repository abstraction, and DB indexing guidance). These are pragmatic improvements and will be explicitly called out in the final report as “beyond-spec improvements.”
+> Note on scope: this document includes a few **intentional enhancements beyond the original take-home requirements** (repository abstraction and DB indexing guidance). These are pragmatic improvements and will be explicitly called out in the final report as “beyond-spec improvements.”
 
 ---
 
@@ -26,8 +26,8 @@ Create an encounter.
 **Request body (JSON)**
 ```json
 {
-  "patientId": "pat_123",
-  "providerId": "prov_456",
+  "patientId": "550e8400-e29b-41d4-a716-446655440000",
+  "providerId": "8d9f9b7a-f0a6-4aa6-9c73-d9d0114fb3f4",
   "encounterDate": "2026-02-14T14:00:00.000Z",
   "encounterType": "initial_assessment",
   "clinicalData": {
@@ -38,8 +38,8 @@ Create an encounter.
 ```
 
 **Validation rules**
-- `patientId`: non-empty string
-- `providerId`: non-empty string
+- `patientId`: valid UUID string
+- `providerId`: valid UUID string
 - `encounterDate`: valid ISO-8601 timestamp
 - `encounterType`: one of:
   - `initial_assessment`
@@ -50,9 +50,9 @@ Create an encounter.
 **Success response** — `201 Created`
 ```json
 {
-  "encounterId": "enc_...",
-  "patientId": "pat_123",
-  "providerId": "prov_456",
+  "encounterId": "3f7c2f4a-4d2e-4f93-b1f8-2a35f7fa2f11",
+  "patientId": "550e8400-e29b-41d4-a716-446655440000",
+  "providerId": "8d9f9b7a-f0a6-4aa6-9c73-d9d0114fb3f4",
   "encounterDate": "2026-02-14T14:00:00.000Z",
   "encounterType": "initial_assessment",
   "clinicalData": { "notes": "...", "assessment": { "phq9": 7 } },
@@ -73,7 +73,7 @@ Retrieve one encounter by ID.
 - `x-api-key: <key>` (required)
 
 **Path params**
-- `encounterId` required
+- `encounterId` required (uuid)
 
 **Success response** — `200 OK`
 - Returns full encounter object.
@@ -88,13 +88,11 @@ List/filter encounters.
 **Headers**
 - `x-api-key: <key>` (required)
 
-**Query params (all optional unless noted)**
-- `providerId: string`
-- `patientId: string` (PHI, only appears in API response; never in logs)
+**Query params (all optional)**
+- `providerId: uuid`
+- `patientId: uuid` (PHI, only appears in API response; never in logs)
 - `startDate: ISO-8601`
 - `endDate: ISO-8601`
-- `page: number` (default `1`, min `1`) — **beyond-spec improvement**
-- `pageSize: number` (default `20`, min `1`, max `100`) — **beyond-spec improvement**
 
 **Filter semantics**
 - Inclusive date range on `encounterDate`
@@ -107,10 +105,7 @@ List/filter encounters.
 ```json
 {
   "items": [/* encounter objects */],
-  "count": 2,
-  "page": 1,
-  "pageSize": 20,
-  "hasMore": false
+  "count": 2
 }
 ```
 
@@ -122,33 +117,28 @@ Audit trail query endpoint.
 **Headers**
 - `x-api-key: <key>` (required)
 
-**Query params (optional unless noted)**
+**Query params (optional)**
 - `startDate: ISO-8601`
 - `endDate: ISO-8601`
-- `actorId: string`
-- `action: string` (e.g., `encounter.create`, `encounter.update`, `encounter.read`, `encounter.list`, `audit.read`)
-- `encounterId: string` (filter to one encounter’s audit history)
-- `page: number` (default `1`, min `1`) — **beyond-spec improvement**
-- `pageSize: number` (default `20`, min `1`, max `100`) — **beyond-spec improvement**
+- `actorId: uuid`
+- `action: string` (e.g., `encounter.create`, `encounter.update`, `encounter.read`, `encounter.list`)
+- `encounterId: uuid` (filter to one encounter’s audit history)
 
 **Success response** — `200 OK`
 ```json
 {
   "items": [
     {
-      "auditId": "aud_...",
+      "auditId": "9c2220b0-b8e7-4f74-bb84-2c96fdb5fe04",
       "timestamp": "2026-02-14T14:02:00.000Z",
-      "actorId": "api_key:<redacted-key-id>",
+      "actorId": "f2c8b59d-b9ef-4206-8f80-6e8cdd50b4ea",
       "action": "encounter.read",
       "resourceType": "encounter",
-      "resourceId": "enc_...",
+      "resourceId": "3f7c2f4a-4d2e-4f93-b1f8-2a35f7fa2f11",
       "outcome": "success"
     }
   ],
-  "count": 1,
-  "page": 1,
-  "pageSize": 20,
-  "hasMore": false
+  "count": 1
 }
 ```
 
@@ -159,31 +149,41 @@ Audit trail query endpoint.
 ### 3.1 Encounter
 ```ts
 Encounter {
-  encounterId: string;
-  patientId: string;      // PHI
-  providerId: string;
+  encounterId: string;    // UUID
+  patientId: string;      // UUID (PHI)
+  providerId: string;     // UUID
   encounterDate: string;  // ISO-8601
   encounterType: "initial_assessment" | "follow_up" | "treatment_session";
   clinicalData: Record<string, unknown>;
   metadata: {
     created_at: string;   // ISO-8601
     updated_at: string;   // ISO-8601
-    created_by: string;   // actor id
+    created_by: string;   // user UUID (actor)
   };
 }
 ```
 
-### 3.2 Audit Data Model (separate from encounter data)
+### 3.2 User Model (demo-only auth identity)
+```ts
+User {
+  id: string;      // UUID
+  api_key: string; // secret token
+}
+```
+
+This is intentionally minimal and **for demo purposes only** to support actor identity (`actorId`) and API-key authentication, without implementing full account management.
+
+### 3.3 Audit Data Model (separate from encounter data)
 `GET /audit/encounters` reads from this dedicated audit data model/store.
 
 ```ts
 AuditEvent {
-  auditId: string;
+  auditId: string;        // UUID
   timestamp: string;      // ISO-8601
-  actorId: string;
-  action: "encounter.create" | "encounter.update" | "encounter.read" | "encounter.list" | "audit.read";
-  resourceType: "encounter" | "audit";
-  resourceId: string | "*";
+  actorId: string;        // user UUID
+  action: "encounter.create" | "encounter.update" | "encounter.read" | "encounter.list";
+  resourceType: "encounter";
+  resourceId: string | "*"; // encounter UUID or wildcard for list
   outcome: "success" | "failure";
   changes?: Record<string, { from: unknown; to: unknown }>; // optional for update events
 }
@@ -225,11 +225,12 @@ Rule: error responses must be actionable but must not expose stack traces, secre
 ---
 
 ## 5) Authentication Contract (Frozen)
-- Mechanism: **API key middleware**
+- Mechanism: **single API key auth middleware** applied to **all endpoints**
 - Required header: `x-api-key`
-- Valid key source: environment variable `API_KEY` (single key for take-home)
+- Valid key source: `User` model `api_key` lookup (for take-home, a minimal seeded user list is acceptable)
 - Missing/invalid key → `401` with standard error envelope
-- `actorId` for audit metadata derived as `api_key:<redacted-key-id>`
+- On successful auth, request actor is the matched `User.id` (UUID)
+- `actorId` for audit metadata = authenticated `User.id` (UUID)
 
 ---
 
@@ -257,8 +258,9 @@ Rule: error responses must be actionable but must not expose stack traces, secre
 - Validation at API boundary using schema library
 - Separate schemas for:
   - create encounter body
-  - encounter list filters + pagination
-  - audit filters + pagination
+  - encounter list filters
+  - audit filters
+- Enforce UUID validation for all ID fields (`encounterId`, `patientId`, `providerId`, `auditId`, `actorId` where applicable)
 - Reject invalid date ranges (`startDate > endDate`)
 - Return consistent error envelope with field-level details
 
@@ -272,7 +274,7 @@ Rule: error responses must be actionable but must not expose stack traces, secre
 - API/service clients should not need to know which backend is active.
 - Minimum interfaces:
   - `EncounterRepository` (create/get/list/update)
-  - `AuditRepository` (append/list with filters + pagination)
+  - `AuditRepository` (append/list with filters)
 - This architectural choice must be explicitly documented in the final report/README as an extensibility and testability improvement.
 
 ### Postgres performance note (final report)
@@ -282,7 +284,12 @@ If switched to Postgres, add indexes based on query patterns for faster read pat
 - audit_events: `(resource_id, timestamp)`
 - audit_events: `(actor_id, timestamp)`
 
-## 9) Testing Contract (Frozen: Exactly 3 Critical Tests)
+## 9) Nice-to-Have (Explicitly Not Implemented in Core Scope)
+- Pagination for `GET /encounters` and `GET /audit/encounters`
+- If time permits, add optional `page`/`pageSize` with response paging metadata.
+- This is a non-blocking enhancement and not required for baseline acceptance.
+
+## 10) Testing Contract (Frozen: Exactly 3 Critical Tests)
 1. **POST /encounters validates and creates correctly**
    - Invalid payload returns `400` with field details
    - Valid payload returns `201` + generated `encounterId` + metadata
@@ -299,7 +306,7 @@ If switched to Postgres, add indexes based on query patterns for faster read pat
 
 ---
 
-## 10) Documentation Contract (Frozen)
+## 11) Documentation Contract (Frozen)
 README must include:
 - Setup/install
 - Run app
@@ -315,7 +322,7 @@ Optional: `TESTING.md`, time breakdown.
 
 ---
 
-## 11) Non-Negotiable Acceptance Checks
+## 12) Non-Negotiable Acceptance Checks
 - All frozen endpoints implemented and runnable locally
 - Error envelope consistent across failures
 - Audit events recorded for relevant reads/writes
@@ -325,7 +332,7 @@ Optional: `TESTING.md`, time breakdown.
 
 ---
 
-## 12) Change Control During Implementation
+## 13) Change Control During Implementation
 If a frozen contract needs change:
 1. Update this file first
 2. Note reason in a short “Contract Change Note” section in README
