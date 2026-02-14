@@ -67,12 +67,16 @@ All optional:
 ```
 
 ### 1.7 Audit Requirement
-On every successful `200`, append one event:
-- `action = "encounter.list"`
+On every successful `200`, append **one audit event per returned encounter**:
+- `action = "encounter.read"`
 - `resourceType = "encounter"`
-- `resourceId = null` (list action)
+- `resourceId = <returned encounterId>`
 - `actorId = authenticated user ID`
 - `outcome = "success"`
+
+Behavioral rules:
+- If 3 encounters are returned, append 3 audit events.
+- If 0 encounters are returned, append 0 read audit events.
 
 If audit append fails for an otherwise successful query, return `500` (do not emit `200` without required audit trail).
 
@@ -103,9 +107,9 @@ Fields used here:
 - `auditId: UUID`
 - `timestamp: datetime`
 - `actorId: UUID`
-- `action: str` (`encounter.list`)
+- `action: str` (`encounter.read`)
 - `resourceType: str` (`encounter`)
-- `resourceId: UUID | None` (`None`)
+- `resourceId: UUID` (specific returned `encounterId`)
 - `outcome: str` (`success`)
 
 ## 2.3 New/Confirmed Request Model
@@ -196,8 +200,8 @@ def list_encounters(
 ## 4.2 Service Flow (step-by-step)
 1. Validate date-order invariant (`start <= end`) as defensive check.
 2. Call repository `list_filtered(...)`.
-3. Build audit event for list access.
-4. Append audit event through audit repository.
+3. For each returned encounter, build an audit event for read access.
+4. Append all per-encounter audit events through audit repository.
 5. Return filtered encounters.
 
 ## 4.3 Pseudocode
@@ -213,17 +217,18 @@ def list_encounters(...):
         end_date=end_date,
     )
 
-    event = AuditEvent(
-        auditId=uuid4(),
-        timestamp=utcnow(),
-        actorId=actor_id,
-        action="encounter.list",
-        resourceType="encounter",
-        resourceId=None,
-        outcome="success",
-    )
+    for encounter in items:
+        event = AuditEvent(
+            auditId=uuid4(),
+            timestamp=utcnow(),
+            actorId=actor_id,
+            action="encounter.read",
+            resourceType="encounter",
+            resourceId=encounter.encounterId,
+            outcome="success",
+        )
+        audit_repo.append(event)  # required for successful operation
 
-    audit_repo.append(event)  # required for successful operation
     return items
 ```
 
@@ -380,13 +385,13 @@ Seed at least 5 encounters across:
 3. Valid key + valid request -> not `401`.
 
 ## 8.4 Suite D — Audit behavior
-1. Successful list request appends exactly one audit event.
-2. Appended event has:
-   - `action="encounter.list"`
+1. Successful list request appends one audit event **per returned encounter**.
+2. Each appended event has:
+   - `action="encounter.read"`
    - `resourceType="encounter"`
-   - `resourceId is None`
+   - `resourceId` equal to one returned `encounterId`
    - `actorId` equals authenticated user
-3. Validation/auth failures should not append success audit event.
+3. Validation/auth failures should not append success audit events.
 
 ## 8.5 Suite E — Failure-path safety
 1. Mock audit append to throw exception.
@@ -450,7 +455,7 @@ def test_list_filters(client, seed_data, query, expected_ids):
 - All query filters behave per frozen semantics.
 - Date validation and UUID validation produce structured `400` errors.
 - Auth failures return standardized `401` envelope.
-- Successful list operations generate required `encounter.list` audit events.
+- Successful list operations generate required per-encounter `encounter.read` audit events.
 - Failure paths do not leak PHI.
 - Endpoint test suite passes deterministically.
 
@@ -459,5 +464,5 @@ def test_list_filters(client, seed_data, query, expected_ids):
 ## 12) Reviewer-Facing Notes (to include later in README)
 
 - Chosen deterministic sort enables stable tests and future pagination.
-- Audit-on-success policy is strict to preserve compliance semantics.
+- Audit-on-success policy is strict to preserve compliance semantics, with per-encounter read events for list responses.
 - Patient filter is supported at API level while logs remain PHI-safe via redaction/presence logging.
