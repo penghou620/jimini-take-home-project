@@ -36,6 +36,14 @@ class EncounterRepository(Protocol):
 class AuditRepository(Protocol):
     def append(self, event: AuditEvent) -> AuditEvent: ...
 
+    def list_filtered(
+        self,
+        *,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+        encounter_id: UUID | None = None,
+    ) -> list[AuditEvent]: ...
+
 
 class UserRepository(Protocol):
     def get_by_api_key(self, api_key: str) -> User | None: ...
