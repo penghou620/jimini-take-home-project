@@ -41,6 +41,16 @@ class DuplicateEncounterError(AppError):
         )
 
 
+class ResourceNotFoundError(AppError):
+    def __init__(self, message: str = "Resource not found") -> None:
+        super().__init__(
+            code="NOT_FOUND",
+            message=message,
+            status_code=404,
+            details=None,
+        )
+
+
 class InternalServerError(AppError):
     def __init__(self) -> None:
         super().__init__(

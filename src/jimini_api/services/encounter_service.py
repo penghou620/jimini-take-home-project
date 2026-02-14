@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from jimini_api.core.errors import DuplicateEncounterError
+from jimini_api.core.errors import DuplicateEncounterError, ResourceNotFoundError
 from jimini_api.models.audit_event import AuditEvent
 from jimini_api.models.encounter import Encounter
 from jimini_api.repositories.interfaces import UnitOfWork
@@ -13,6 +13,23 @@ from jimini_api.schemas.encounters import CreateEncounterRequest
 class EncounterService:
     def __init__(self, uow: UnitOfWork) -> None:
         self._uow = uow
+
+    def get_encounter(self, *, actor_id: UUID, encounter_id: UUID) -> Encounter:
+        encounter = self._uow.encounter_repo.get_by_id(encounter_id)
+        if encounter is None:
+            raise ResourceNotFoundError("Encounter not found")
+
+        audit = AuditEvent(
+            audit_id=uuid4(),
+            timestamp=datetime.now(UTC),
+            actor_id=actor_id,
+            action="encounter.read",
+            resource_type="encounter",
+            resource_id=str(encounter_id),
+            outcome="success",
+        )
+        self._uow.audit_repo.append(audit)
+        return encounter
 
     def create_encounter(self, *, actor_id: UUID, payload: CreateEncounterRequest) -> Encounter:
         encounter_date = payload.encounterDate.astimezone(UTC)

@@ -31,6 +31,8 @@ def create_app() -> Flask:
 
     app.extensions["user_repo"] = user_repo
     app.extensions["encounter_service"] = encounter_service
+    app.extensions["encounter_repo"] = encounter_repo
+    app.extensions["audit_repo"] = audit_repo
 
     app.register_blueprint(health_bp)
     app.register_blueprint(encounters_bp)

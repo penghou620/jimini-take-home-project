@@ -14,6 +14,12 @@ class InMemoryEncounterRepository:
         self._items.append(encounter)
         return encounter
 
+    def get_by_id(self, encounter_id: UUID) -> Encounter | None:
+        for item in self._items:
+            if item.encounter_id == encounter_id:
+                return item
+        return None
+
     def find_duplicate(
         self,
         *,

@@ -12,6 +12,8 @@ from jimini_api.models.user import User
 class EncounterRepository(Protocol):
     def create(self, encounter: Encounter) -> Encounter: ...
 
+    def get_by_id(self, encounter_id: UUID) -> Encounter | None: ...
+
     def find_duplicate(
         self,
         *,

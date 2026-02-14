@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from jimini_api.core.auth import require_api_key
 from jimini_api.core.errors import RequestValidationError
+from jimini_api.models.encounter import Encounter
 from jimini_api.schemas.encounters import CreateEncounterRequest, EncounterResponse
 from jimini_api.services.encounter_service import EncounterService
 
@@ -32,7 +33,26 @@ def create_encounter() -> tuple[Response, int]:
 
     service = _get_service()
     encounter = service.create_encounter(actor_id=UUID(g.actor_id), payload=payload)
-    response = EncounterResponse(
+    response = _to_response(encounter)
+    return jsonify(response.model_dump(mode="json")), 201
+
+
+@encounters_bp.get("/encounters/<encounter_id>")
+@require_api_key
+def get_encounter(encounter_id: str) -> tuple[Response, int]:
+    try:
+        parsed_encounter_id = UUID(encounter_id)
+    except ValueError as exc:
+        raise RequestValidationError([{"field": "encounterId", "issue": "Invalid UUID"}]) from exc
+
+    service = _get_service()
+    encounter = service.get_encounter(actor_id=UUID(g.actor_id), encounter_id=parsed_encounter_id)
+    response = _to_response(encounter)
+    return jsonify(response.model_dump(mode="json")), 200
+
+
+def _to_response(encounter: Encounter) -> EncounterResponse:
+    return EncounterResponse(
         encounterId=encounter.encounter_id,
         patientId=encounter.patient_id,
         providerId=encounter.provider_id,
@@ -43,7 +63,6 @@ def create_encounter() -> tuple[Response, int]:
         updated_at=encounter.updated_at,
         created_by=encounter.created_by,
     )
-    return jsonify(response.model_dump(mode="json")), 201
 
 
 def _get_service() -> EncounterService:
