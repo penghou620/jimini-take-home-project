@@ -37,7 +37,7 @@
 
 ### Security (Critical)
 - [ ] PHI redaction layer for logs
-- [ ] PHI never appears in app logs
+- [ ] PHI never appears in app logs (including patient IDs, names, and other identifiers)
 - [ ] Error responses avoid sensitive/internal leakage
 - [ ] Schema validation at API boundaries
 - [ ] Authentication implemented (API key/JWT/mock) and documented
@@ -51,8 +51,11 @@
 ### Testing Deliverables
 - [ ] 2–3 critical runnable tests
 - [ ] Tests validate behavior (not just implementation details)
-- [ ] Tests organized clearly
-- [ ] Include testing strategy write-up (README or `TESTING.md`)
+- [ ] Test file structure shows clear organization
+- [ ] Include testing strategy write-up (README or `TESTING.md`) covering:
+  - [ ] What was tested and why
+  - [ ] What would be tested next (prioritized)
+  - [ ] How architecture enables testability
 
 ### Documentation Deliverables
 - [ ] `README.md` includes:
@@ -62,9 +65,11 @@
   - [ ] Design decisions + trade-offs
   - [ ] Production considerations
   - [ ] Testing philosophy + what to add with more time
+- [ ] Add comments where complexity needs explanation
 - [ ] Optional time breakdown
 
 ### Submission Readiness
+- [ ] GitHub repo link prepared to share
 - [ ] Repo ready to share
 - [ ] Reviewer can run code locally from docs
 - [ ] Good commit hygiene
