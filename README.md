@@ -13,7 +13,7 @@ uv sync
 
 ### Run API (dev)
 ```bash
-uv run flask --app jimini_api.app run --debug
+PYTHONPATH=src uv run flask --app jimini_api.app run --debug
 ```
 
 ### Run tests
