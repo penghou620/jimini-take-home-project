@@ -1,84 +1,148 @@
 # GET_ENCOUNTERS_IMPLEMENTATION_PLAN.md
 
-# JiminiHealth Take-Home — Deep Implementation Plan (Planning Only)
+# JiminiHealth Take-Home — Deep Implementation Blueprint (Planning Only)
 
 Scope: `GET /encounters` endpoint (list + filtering)
-Status: Planning only (no implementation in this document)
+Status: **Planning/documentation only** (no runtime code changes in this document)
 Reference baseline: `CONTRACT_FREEZE.md`, `IMPLEMENTATION_SPEC.md`, `IMPLEMENTATION_SKELETON.md`
 
 ---
 
-## 1) API Contract (Exact)
+## 1) API Contract (Exact, Executable Interpretation)
 
-### Endpoint
+### 1.1 Endpoint
 - `GET /encounters`
 
-### Headers
-- `x-api-key` required
+### 1.2 Auth
+- Required header: `x-api-key`
+- Missing/invalid key -> `401 UNAUTHORIZED`
 
-### Query Params (all optional)
-- `providerId`: UUID
-- `patientId`: UUID (PHI — allowed in response data, never in logs)
-- `startDate`: ISO-8601 datetime
-- `endDate`: ISO-8601 datetime
+### 1.3 Query Parameters
+All optional:
+- `providerId: UUID`
+- `patientId: UUID` (PHI)
+- `startDate: ISO-8601 datetime`
+- `endDate: ISO-8601 datetime`
 
-### Filter Semantics (frozen)
-- All supplied filters combine with **AND** semantics.
-- Date filtering is inclusive against `encounterDate`:
-  - only `startDate` -> `encounterDate >= startDate`
-  - only `endDate` -> `encounterDate <= endDate`
-  - both -> `startDate <= encounterDate <= endDate`
-- If both dates provided and `startDate > endDate` -> `400 VALIDATION_ERROR`.
+### 1.4 Filter Semantics (must be deterministic)
+- Combine all present filters with **AND** logic.
+- Date bounds are inclusive on `encounterDate`.
+- Only `startDate`: `encounterDate >= startDate`
+- Only `endDate`: `encounterDate <= endDate`
+- Both: `startDate <= encounterDate <= endDate`
+- If both provided and `startDate > endDate` -> `400 VALIDATION_ERROR`
 
-### Success Response
-- `200 OK`
+### 1.5 Success Payload
+`200 OK`
 ```json
 {
-  "items": [/* encounter objects */],
-  "count": 2
+  "items": [
+    {
+      "encounterId": "...",
+      "patientId": "...",
+      "providerId": "...",
+      "encounterDate": "2026-02-14T10:00:00Z",
+      "encounterType": "follow_up",
+      "clinicalData": {},
+      "created_at": "2026-02-14T10:00:00Z",
+      "updated_at": "2026-02-14T10:00:00Z",
+      "created_by": "..."
+    }
+  ],
+  "count": 1
 }
 ```
 
-### Error Responses
-- `400 Bad Request`: invalid UUID/date, invalid date range
-- `401 Unauthorized`: missing/invalid API key
-- `500 Internal Server Error`: generic only
+### 1.6 Error Payload (uniform)
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Invalid request",
+    "details": [
+      { "field": "providerId", "reason": "invalid_uuid" }
+    ]
+  }
+}
+```
 
-### Audit behavior
-- On successful `200`, append one audit event:
-  - `action = "encounter.list"`
-  - `resourceType = "encounter"`
-  - `resourceId = null` (list-level action)
-  - `actorId = authenticated user id`
-  - `outcome = "success"`
+### 1.7 Audit Requirement
+On every successful `200`, append one event:
+- `action = "encounter.list"`
+- `resourceType = "encounter"`
+- `resourceId = null` (list action)
+- `actorId = authenticated user ID`
+- `outcome = "success"`
 
----
-
-## 2) Input Parsing & Validation Strategy
-
-### Suggested request model
-`ListEncountersQueryParams` (Pydantic or equivalent parser)
-- `providerId: UUID | None`
-- `patientId: UUID | None`
-- `startDate: datetime | None`
-- `endDate: datetime | None`
-
-### Validation rules
-1. UUID params must parse as RFC-4122 UUIDs.
-2. Date params must parse as ISO-8601 datetimes.
-3. If both dates exist, enforce `startDate <= endDate`.
-4. Emit field-level error details in standard envelope.
-
-### Error detail guidance
-- `field`: one of `providerId`, `patientId`, `startDate`, `endDate`
-- `reason`: stable concise message (`invalid_uuid`, `invalid_datetime`, `start_after_end`)
+If audit append fails for an otherwise successful query, return `500` (do not emit `200` without required audit trail).
 
 ---
 
-## 3) Repository Contract Changes
+## 2) Entities, Models, and Schemas
 
-## EncounterRepository
-Add/confirm list-filter capability:
+## 2.1 Domain Entity (existing)
+### `Encounter`
+No schema changes required.
+
+Required fields:
+- `encounterId: UUID`
+- `patientId: UUID`
+- `providerId: UUID`
+- `encounterDate: datetime`
+- `encounterType: Enum[str]`
+- `clinicalData: dict[str, Any]`
+- `created_at: datetime`
+- `updated_at: datetime`
+- `created_by: UUID`
+
+## 2.2 Audit Entity (existing)
+### `AuditEvent`
+No schema changes required.
+
+Fields used here:
+- `auditId: UUID`
+- `timestamp: datetime`
+- `actorId: UUID`
+- `action: str` (`encounter.list`)
+- `resourceType: str` (`encounter`)
+- `resourceId: UUID | None` (`None`)
+- `outcome: str` (`success`)
+
+## 2.3 New/Confirmed Request Model
+### `ListEncountersQueryParams`
+Purpose: strict parse + canonical validation.
+
+Suggested shape:
+```python
+class ListEncountersQueryParams(BaseModel):
+    providerId: UUID | None = None
+    patientId: UUID | None = None
+    startDate: datetime | None = None
+    endDate: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_range(self):
+        if self.startDate and self.endDate and self.startDate > self.endDate:
+            raise ValueError("startDate must be <= endDate")
+        return self
+```
+
+## 2.4 Response Model
+### `ListEncountersResponse`
+```python
+class ListEncountersResponse(BaseModel):
+    items: list[EncounterResponse]
+    count: int
+```
+
+Invariant: `count == len(items)` always.
+
+---
+
+## 3) Repository Design and Data Access Logic
+
+## 3.1 Interface Contract
+In `repositories/interfaces.py`:
 ```python
 def list_filtered(
     self,
@@ -87,23 +151,35 @@ def list_filtered(
     patient_id: UUID | None = None,
     start_date: datetime | None = None,
     end_date: datetime | None = None,
-) -> list[Encounter]
+) -> list[Encounter]:
+    ...
 ```
 
-Behavior:
-- deterministic filtering with AND semantics
-- inclusive date boundaries
-- stable deterministic ordering (recommended: `encounterDate ASC`, tie-breaker `encounterId ASC`)
-- no side effects
+## 3.2 In-Memory Implementation Rules
+`InMemoryEncounterRepository.list_filtered(...)`:
+1. Start from all encounter records.
+2. Apply provider filter if present.
+3. Apply patient filter if present.
+4. Apply start/end date constraints if present.
+5. Sort deterministically:
+   - primary: `encounterDate ASC`
+   - secondary: `encounterId ASC`
+6. Return copied list (avoid caller mutating internal state).
 
-## AuditRepository
-No interface expansion required if generic `append()` already exists.
+### Why deterministic sort matters
+- predictable tests
+- stable reviewer behavior
+- less flaky future pagination
+
+## 3.3 Complexity
+- In-memory expected O(n) filtering + O(n log n) sort.
+- Acceptable for take-home constraints.
 
 ---
 
-## 4) Service-Layer Logic (Source of Truth)
+## 4) Service-Layer Business Logic (Authoritative Behavior)
 
-### Signature
+## 4.1 Service Signature
 ```python
 def list_encounters(
     self,
@@ -113,128 +189,275 @@ def list_encounters(
     patient_id: UUID | None = None,
     start_date: datetime | None = None,
     end_date: datetime | None = None,
-) -> list[Encounter]
+) -> list[Encounter]:
+    ...
 ```
 
-### Flow
-1. Validate date-order invariant (`start <= end` when both present).
-2. Query repository with normalized filters.
-3. Append `encounter.list` audit event for successful request.
-4. Return encounter list.
+## 4.2 Service Flow (step-by-step)
+1. Validate date-order invariant (`start <= end`) as defensive check.
+2. Call repository `list_filtered(...)`.
+3. Build audit event for list access.
+4. Append audit event through audit repository.
+5. Return filtered encounters.
 
-### Failure policy
-- Validation failures -> domain validation error (`400`).
-- Unexpected repository/audit failure -> `500` generic response.
-- If list succeeds but audit append fails, return `500` (audit integrity requirement).
+## 4.3 Pseudocode
+```python
+def list_encounters(...):
+    if start_date and end_date and start_date > end_date:
+        raise RequestValidationError(field="startDate", reason="start_after_end")
+
+    items = encounter_repo.list_filtered(
+        provider_id=provider_id,
+        patient_id=patient_id,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+    event = AuditEvent(
+        auditId=uuid4(),
+        timestamp=utcnow(),
+        actorId=actor_id,
+        action="encounter.list",
+        resourceType="encounter",
+        resourceId=None,
+        outcome="success",
+    )
+
+    audit_repo.append(event)  # required for successful operation
+    return items
+```
+
+## 4.4 Transaction/Atomicity policy
+- For this scope, logical atomicity is required at API contract level:
+  - If query succeeds but audit write fails -> endpoint returns `500`.
+- Rationale: audit correctness is a compliance requirement, not optional telemetry.
 
 ---
 
-## 5) Route-Layer Responsibilities
+## 5) Route-Layer Implementation Details
 
-Handler should only:
-1. enforce auth
-2. parse query params into validated model
-3. call service
-4. serialize response
-5. return `{items, count}`
+## 5.1 Handler Responsibilities Only
+- enforce auth
+- parse query params
+- map parsing failures -> structured `400`
+- call service
+- serialize entities to response schema
+- return JSON + status code
 
-Avoid placing filtering business logic directly in route.
+## 5.2 Flask-level extraction pattern
+```python
+raw = {
+    "providerId": request.args.get("providerId"),
+    "patientId": request.args.get("patientId"),
+    "startDate": request.args.get("startDate"),
+    "endDate": request.args.get("endDate"),
+}
+params = ListEncountersQueryParams.model_validate(raw)
+```
+
+## 5.3 Service invocation mapping
+```python
+items = encounter_service.list_encounters(
+    actor_id=current_user.id,
+    provider_id=params.providerId,
+    patient_id=params.patientId,
+    start_date=params.startDate,
+    end_date=params.endDate,
+)
+```
+
+## 5.4 Response construction
+```python
+payload = {
+    "items": [EncounterResponse.model_validate(x).model_dump(mode="json") for x in items],
+    "count": len(items),
+}
+return jsonify(payload), 200
+```
 
 ---
 
-## 6) Error Taxonomy & Mapping
+## 6) Error Taxonomy, Codes, and Mapping
 
-### Required mappings
-- invalid UUID/date parse -> `RequestValidationError` -> `400`
-- `startDate > endDate` -> `RequestValidationError` -> `400`
-- auth failures -> `AuthenticationError` -> `401`
-- unhandled exceptions -> `InternalServerError` -> `500`
+## 6.1 Error Classes Involved
+- `AuthenticationError` -> `401`
+- `RequestValidationError` -> `400`
+- `InternalServerError` (or global fallback) -> `500`
 
-### Envelope shape (always)
+## 6.2 Error Code Matrix
+| Condition | HTTP | code | message |
+|---|---:|---|---|
+| Missing API key | 401 | `UNAUTHORIZED` | `Invalid or missing API key` |
+| Invalid API key | 401 | `UNAUTHORIZED` | `Invalid or missing API key` |
+| Bad UUID query param | 400 | `VALIDATION_ERROR` | `Invalid request` |
+| Bad datetime query param | 400 | `VALIDATION_ERROR` | `Invalid request` |
+| `startDate > endDate` | 400 | `VALIDATION_ERROR` | `Invalid request` |
+| Unexpected failure | 500 | `INTERNAL_ERROR` | `An unexpected error occurred` |
+
+## 6.3 Validation details schema
+Per detail item:
+- `field: str`
+- `reason: str`
+
+Example:
 ```json
 {
   "error": {
-    "code": "...",
-    "message": "...",
-    "details": [ ... ]
+    "code": "VALIDATION_ERROR",
+    "message": "Invalid request",
+    "details": [
+      { "field": "startDate", "reason": "start_after_end" }
+    ]
   }
 }
 ```
 
 ---
 
-## 7) Logging & PHI Controls (Endpoint-Specific)
+## 7) Logging and PHI Redaction Rules
 
-### Safe to log
-- request id
-- route template
-- actor id
-- filter presence flags (e.g., `has_patient_filter=true`)
-- status code
-- latency
-- result count
+## 7.1 Safe structured log fields
+- `event="encounters.list"`
+- `request_id`
+- `actor_id`
+- `status_code`
+- `latency_ms`
+- `count`
+- `has_provider_filter` (bool)
+- `has_patient_filter` (bool)
+- `has_start_date` (bool)
+- `has_end_date` (bool)
 
-### Must not log
-- `patientId` raw value
-- any patient-identifying fields from `clinicalData`
-- API key value
-- raw headers
+## 7.2 Forbidden fields in logs
+- raw `patientId`
+- API key values
+- full headers
+- `clinicalData`
+- full exception traces returned to client
 
-### Practical rule
-For patient filter, log boolean presence rather than actual UUID.
-
----
-
-## 8) Detailed Test Plan (Planning)
-
-## Suite A — provider/date/patient filter correctness
-1. Seed encounters across multiple providers, patients, dates.
-2. Filter by `providerId` only -> exact expected subset.
-3. Filter by `patientId` only -> exact expected subset.
-4. Filter by date window only -> inclusive boundaries verified.
-5. Combine filters -> AND semantics verified.
-
-## Suite B — validation failures
-1. `providerId=not-a-uuid` -> `400` field detail.
-2. `patientId=not-a-uuid` -> `400` field detail.
-3. `startDate=bad` or `endDate=bad` -> `400`.
-4. `startDate > endDate` -> `400` with deterministic error reason.
-
-## Suite C — auth + audit + response shape
-1. Missing API key -> `401`.
-2. Invalid API key -> `401`.
-3. Valid request -> `200` with `{items, count}` consistency (`count == len(items)`).
-4. Successful request appends exactly one `encounter.list` audit record.
-
-## Suite D — audit failure safety
-1. Mock audit append failure on otherwise valid query.
-2. Assert `500` generic envelope.
-3. Assert response/logs contain no PHI.
+## 7.3 Error logging
+- Keep internal logs diagnostic but redacted.
+- Client-facing error always generic for `500`.
 
 ---
 
-## 9) File-Level Change Plan (When Coding Starts)
+## 8) Test Strategy and Detailed Test Cases
 
-- `src/jimini_api/api/encounters.py`
-  - add `GET /encounters` handler
-- `src/jimini_api/schemas/encounters.py`
-  - add query-param and response schemas for list
-- `src/jimini_api/services/encounter_service.py`
-  - add `list_encounters(...)`
-- `src/jimini_api/repositories/interfaces.py`
-  - add/confirm `list_filtered(...)`
-- `src/jimini_api/repositories/in_memory/encounter_repository.py`
-  - implement deterministic filter method
-- `tests/test_encounters_list.py` (or extend existing test module)
-  - add suites A–D
+Goal: cover behavior, contract, and security—not internal implementation details.
+
+## 8.1 Suite A — Filter correctness and determinism
+### Setup
+Seed at least 5 encounters across:
+- 2 providers
+- 2 patients
+- 4 distinct dates
+
+### Cases
+1. No filters -> all items returned in deterministic order.
+2. `providerId` only -> correct subset.
+3. `patientId` only -> correct subset.
+4. `startDate` only -> lower-bound inclusive.
+5. `endDate` only -> upper-bound inclusive.
+6. Both date bounds -> inclusive range subset.
+7. Combined provider + date -> AND semantics.
+8. Combined patient + provider + date -> AND semantics.
+
+### Assertions
+- `count == len(items)`
+- each returned item satisfies all active predicates
+- output order matches sort rule
+
+## 8.2 Suite B — Validation and input errors
+1. `providerId=not-a-uuid` -> `400 VALIDATION_ERROR`, detail field `providerId`.
+2. `patientId=not-a-uuid` -> `400`, detail field `patientId`.
+3. malformed `startDate` -> `400`, detail field `startDate`.
+4. malformed `endDate` -> `400`, detail field `endDate`.
+5. `startDate > endDate` -> `400`, reason `start_after_end`.
+
+## 8.3 Suite C — Auth enforcement
+1. Missing `x-api-key` -> `401 UNAUTHORIZED`.
+2. Invalid `x-api-key` -> `401 UNAUTHORIZED`.
+3. Valid key + valid request -> not `401`.
+
+## 8.4 Suite D — Audit behavior
+1. Successful list request appends exactly one audit event.
+2. Appended event has:
+   - `action="encounter.list"`
+   - `resourceType="encounter"`
+   - `resourceId is None`
+   - `actorId` equals authenticated user
+3. Validation/auth failures should not append success audit event.
+
+## 8.5 Suite E — Failure-path safety
+1. Mock audit append to throw exception.
+2. Valid filter request should return `500 INTERNAL_ERROR`.
+3. Response must not include PHI or stack internals.
+
+## 8.6 Example pytest table-driven shape
+```python
+@pytest.mark.parametrize(
+    "query, expected_ids",
+    [
+        ({"providerId": P1}, [E1, E3]),
+        ({"patientId": PT2}, [E2, E4]),
+    ],
+)
+def test_list_filters(client, seed_data, query, expected_ids):
+    ...
+```
 
 ---
 
-## 10) Definition of Done for This Endpoint
+## 9) Implementation Tasks by File (Execution Checklist)
 
-- Contract-correct responses for valid/invalid filter combinations
-- Deterministic, test-verified filtering semantics
-- `401` enforcement for auth failures
-- Successful list requests produce `encounter.list` audit records
-- No PHI leakage in logs/errors
-- Tests, lint, and type checks pass once implementation is executed
+## 9.1 `src/jimini_api/schemas/encounters.py`
+- Add `ListEncountersQueryParams`
+- Add/confirm `ListEncountersResponse`
+
+## 9.2 `src/jimini_api/repositories/interfaces.py`
+- Add/confirm `list_filtered(...)`
+
+## 9.3 `src/jimini_api/repositories/in_memory/encounter_repository.py`
+- Implement deterministic filtering and ordering
+
+## 9.4 `src/jimini_api/services/encounter_service.py`
+- Add `list_encounters(...)`
+- Add defensive range validation
+- Add audit append integration
+
+## 9.5 `src/jimini_api/api/encounters.py`
+- Add `GET /encounters` route
+- Parse/validate query params
+- Call service and shape response
+
+## 9.6 `tests/`
+- Add/expand `test_encounters_list.py`
+- Add auth + validation + audit + failure tests
+
+---
+
+## 10) Non-Goals / Guardrails
+
+- No pagination implementation in this phase (unless explicitly promoted from beyond-spec to scope).
+- No DB layer required now; preserve repository abstraction for future swap.
+- No change to encounter response shape beyond frozen contract.
+
+---
+
+## 11) Definition of Done (for `GET /encounters`)
+
+- Route exists and returns contract-correct payloads.
+- All query filters behave per frozen semantics.
+- Date validation and UUID validation produce structured `400` errors.
+- Auth failures return standardized `401` envelope.
+- Successful list operations generate required `encounter.list` audit events.
+- Failure paths do not leak PHI.
+- Endpoint test suite passes deterministically.
+
+---
+
+## 12) Reviewer-Facing Notes (to include later in README)
+
+- Chosen deterministic sort enables stable tests and future pagination.
+- Audit-on-success policy is strict to preserve compliance semantics.
+- Patient filter is supported at API level while logs remain PHI-safe via redaction/presence logging.
