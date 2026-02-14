@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from flask import Flask, Response, jsonify
+from flask import Flask, Response, g, has_request_context, jsonify, request
 
 from jimini_api.core.errors import AppError, InternalServerError
 
@@ -23,7 +23,19 @@ def register_error_handlers(app: Flask) -> None:
 
     @app.errorhandler(Exception)
     def handle_unexpected_error(err: Exception) -> tuple[Response, int]:
-        logger.exception("Unhandled server error", extra={"error_type": type(err).__name__})
+        if has_request_context():
+            logger.exception(
+                "Unhandled server error",
+                extra={
+                    "error_type": type(err).__name__,
+                    "path": request.path,
+                    "method": request.method,
+                    "request_id": getattr(g, "request_id", None),
+                },
+            )
+        else:
+            logger.exception("Unhandled server error", extra={"error_type": type(err).__name__})
+
         generic = InternalServerError()
         body = {
             "error": {
