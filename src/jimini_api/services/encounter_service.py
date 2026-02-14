@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from jimini_api.core.errors import DuplicateEncounterError
+from jimini_api.models.audit_event import AuditEvent
+from jimini_api.models.encounter import Encounter
+from jimini_api.repositories.interfaces import UnitOfWork
+from jimini_api.schemas.encounters import CreateEncounterRequest
+
+
+class EncounterService:
+    def __init__(self, uow: UnitOfWork) -> None:
+        self._uow = uow
+
+    def create_encounter(self, *, actor_id: UUID, payload: CreateEncounterRequest) -> Encounter:
+        encounter_date = payload.encounterDate.astimezone(UTC)
+
+        duplicate = self._uow.encounter_repo.find_duplicate(
+            patient_id=payload.patientId,
+            provider_id=payload.providerId,
+            encounter_date=encounter_date,
+            encounter_type=payload.encounterType,
+        )
+        if duplicate is not None:
+            raise DuplicateEncounterError()
+
+        now = datetime.now(UTC)
+        encounter = Encounter(
+            encounter_id=uuid4(),
+            patient_id=payload.patientId,
+            provider_id=payload.providerId,
+            encounter_date=encounter_date,
+            encounter_type=payload.encounterType,
+            clinical_data=payload.clinicalData,
+            created_at=now,
+            updated_at=now,
+            created_by=actor_id,
+        )
+
+        audit = AuditEvent(
+            audit_id=uuid4(),
+            timestamp=now,
+            actor_id=actor_id,
+            action="encounter.create",
+            resource_type="encounter",
+            resource_id=str(encounter.encounter_id),
+            outcome="success",
+        )
+
+        self._uow.begin()
+        try:
+            self._uow.encounter_repo.create(encounter)
+            self._uow.audit_repo.append(audit)
+            self._uow.commit()
+            return encounter
+        except Exception:
+            self._uow.rollback()
+            raise
