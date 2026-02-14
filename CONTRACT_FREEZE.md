@@ -46,6 +46,8 @@ Create an encounter.
   - `follow_up`
   - `treatment_session`
 - `clinicalData`: required JSON object (flexible structure)
+- Duplicate prevention (demo constraint): reject duplicates for same `(encounterDate, encounterType)` with `409 Conflict`.
+  - Note: this unique constraint is a simplified demonstration of duplicate-avoidance logic for the take-home.
 
 **Success response** — `201 Created`
 ```json
@@ -56,13 +58,17 @@ Create an encounter.
   "encounterDate": "2026-02-14T14:00:00.000Z",
   "encounterType": "initial_assessment",
   "clinicalData": { "notes": "...", "assessment": { "phq9": 7 } },
-  "metadata": {
-    "created_at": "2026-02-14T14:01:00.000Z",
-    "updated_at": "2026-02-14T14:01:00.000Z",
-    "created_by": "api_key:<redacted-key-id>"
-  }
+  "created_at": "2026-02-14T14:01:00.000Z",
+  "updated_at": "2026-02-14T14:01:00.000Z",
+  "created_by": "f2c8b59d-b9ef-4206-8f80-6e8cdd50b4ea"
 }
 ```
+
+**Atomicity requirement**
+- Handler must atomically perform both operations:
+  1) create encounter record
+  2) create matching `encounter.create` audit record
+- If either operation fails, neither write is committed.
 
 ---
 
@@ -79,6 +85,10 @@ Retrieve one encounter by ID.
 - Returns full encounter object.
 
 **Not found** — `404 Not Found`
+
+**Audit write requirement**
+- Handler must insert an `encounter.read` audit record for successful single-record access.
+- Audit is written to audit data store (in-memory now; database in production).
 
 ---
 
@@ -109,6 +119,10 @@ List/filter encounters.
 }
 ```
 
+**Audit write requirement**
+- Handler must insert an `encounter.list` audit record for list/filter access.
+- Audit is written to audit data store (in-memory now; database in production).
+
 ---
 
 ### 2.4 `GET /audit/encounters`
@@ -120,8 +134,6 @@ Audit trail query endpoint.
 **Query params (optional)**
 - `startDate: ISO-8601`
 - `endDate: ISO-8601`
-- `actorId: uuid`
-- `action: string` (e.g., `encounter.create`, `encounter.update`, `encounter.read`, `encounter.list`)
 - `encounterId: uuid` (filter to one encounter’s audit history)
 
 **Success response** — `200 OK`
@@ -155,11 +167,9 @@ Encounter {
   encounterDate: string;  // ISO-8601
   encounterType: "initial_assessment" | "follow_up" | "treatment_session";
   clinicalData: Record<string, unknown>;
-  metadata: {
-    created_at: string;   // ISO-8601
-    updated_at: string;   // ISO-8601
-    created_by: string;   // user UUID (actor)
-  };
+  created_at: string;     // ISO-8601
+  updated_at: string;     // ISO-8601
+  created_by: string;     // user UUID (from User.id)
 }
 ```
 
@@ -218,6 +228,7 @@ All non-2xx responses use:
 - `400` → validation/query contract errors
 - `401` → missing/invalid API key
 - `404` → encounter not found
+- `409` → duplicate encounter constraint violation (`encounterDate` + `encounterType` demo unique rule)
 - `500` → unexpected server errors (generic message only)
 
 Rule: error responses must be actionable but must not expose stack traces, secrets, or PHI.
