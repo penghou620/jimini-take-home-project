@@ -4,6 +4,8 @@
 
 Purpose: lock implementation decisions before coding so scope is clear, testable, and review-friendly within the time box.
 
+> Note on scope: this document includes a few **intentional enhancements beyond the original take-home requirements** (pagination, repository abstraction, and DB indexing guidance). These are pragmatic improvements and will be explicitly called out in the final report as “beyond-spec improvements.”
+
 ---
 
 ## 1) Assignment Scope
@@ -86,11 +88,13 @@ List/filter encounters.
 **Headers**
 - `x-api-key: <key>` (required)
 
-**Query params (all optional)**
+**Query params (all optional unless noted)**
 - `providerId: string`
 - `patientId: string` (PHI, only appears in API response; never in logs)
 - `startDate: ISO-8601`
 - `endDate: ISO-8601`
+- `page: number` (default `1`, min `1`) — **beyond-spec improvement**
+- `pageSize: number` (default `20`, min `1`, max `100`) — **beyond-spec improvement**
 
 **Filter semantics**
 - Inclusive date range on `encounterDate`
@@ -103,7 +107,10 @@ List/filter encounters.
 ```json
 {
   "items": [/* encounter objects */],
-  "count": 2
+  "count": 2,
+  "page": 1,
+  "pageSize": 20,
+  "hasMore": false
 }
 ```
 
@@ -115,11 +122,14 @@ Audit trail query endpoint.
 **Headers**
 - `x-api-key: <key>` (required)
 
-**Query params (optional)**
+**Query params (optional unless noted)**
 - `startDate: ISO-8601`
 - `endDate: ISO-8601`
 - `actorId: string`
-- `action: string` (e.g., `encounter.create`, `encounter.read`, `encounter.list`, `audit.read`)
+- `action: string` (e.g., `encounter.create`, `encounter.update`, `encounter.read`, `encounter.list`, `audit.read`)
+- `encounterId: string` (filter to one encounter’s audit history)
+- `page: number` (default `1`, min `1`) — **beyond-spec improvement**
+- `pageSize: number` (default `20`, min `1`, max `100`) — **beyond-spec improvement**
 
 **Success response** — `200 OK`
 ```json
@@ -135,7 +145,10 @@ Audit trail query endpoint.
       "outcome": "success"
     }
   ],
-  "count": 1
+  "count": 1,
+  "page": 1,
+  "pageSize": 20,
+  "hasMore": false
 }
 ```
 
@@ -160,18 +173,26 @@ Encounter {
 }
 ```
 
-### 3.2 Audit Event
+### 3.2 Audit Data Model (separate from encounter data)
+`GET /audit/encounters` reads from this dedicated audit data model/store.
+
 ```ts
 AuditEvent {
   auditId: string;
   timestamp: string;      // ISO-8601
   actorId: string;
-  action: "encounter.create" | "encounter.read" | "encounter.list" | "audit.read";
+  action: "encounter.create" | "encounter.update" | "encounter.read" | "encounter.list" | "audit.read";
   resourceType: "encounter" | "audit";
   resourceId: string | "*";
   outcome: "success" | "failure";
+  changes?: Record<string, { from: unknown; to: unknown }>; // optional for update events
 }
 ```
+
+Minimum tracked events:
+- who created which encounter and when (`encounter.create`)
+- who updated which encounter and when (`encounter.update`)
+- who accessed which encounter(s) and when (`encounter.read` / `encounter.list`)
 
 ---
 
@@ -236,14 +257,32 @@ Rule: error responses must be actionable but must not expose stack traces, secre
 - Validation at API boundary using schema library
 - Separate schemas for:
   - create encounter body
-  - encounter list filters
-  - audit filters
+  - encounter list filters + pagination
+  - audit filters + pagination
 - Reject invalid date ranges (`startDate > endDate`)
 - Return consistent error envelope with field-level details
 
 ---
 
-## 8) Testing Contract (Frozen: Exactly 3 Critical Tests)
+## 8) Data Access Abstraction (Frozen; beyond-spec improvement)
+- Introduce repository interfaces so service/business logic is storage-agnostic.
+- Two implementations can exist under the hood:
+  - in-memory repositories (default for take-home)
+  - database repositories (e.g., Postgres)
+- API/service clients should not need to know which backend is active.
+- Minimum interfaces:
+  - `EncounterRepository` (create/get/list/update)
+  - `AuditRepository` (append/list with filters + pagination)
+- This architectural choice must be explicitly documented in the final report/README as an extensibility and testability improvement.
+
+### Postgres performance note (final report)
+If switched to Postgres, add indexes based on query patterns for faster read paths (especially for filtered list and audit lookups), e.g.:
+- encounters: `(provider_id, encounter_date)`
+- encounters: `(patient_id, encounter_date)`
+- audit_events: `(resource_id, timestamp)`
+- audit_events: `(actor_id, timestamp)`
+
+## 9) Testing Contract (Frozen: Exactly 3 Critical Tests)
 1. **POST /encounters validates and creates correctly**
    - Invalid payload returns `400` with field details
    - Valid payload returns `201` + generated `encounterId` + metadata
@@ -260,7 +299,7 @@ Rule: error responses must be actionable but must not expose stack traces, secre
 
 ---
 
-## 9) Documentation Contract (Frozen)
+## 10) Documentation Contract (Frozen)
 README must include:
 - Setup/install
 - Run app
@@ -276,7 +315,7 @@ Optional: `TESTING.md`, time breakdown.
 
 ---
 
-## 10) Non-Negotiable Acceptance Checks
+## 11) Non-Negotiable Acceptance Checks
 - All frozen endpoints implemented and runnable locally
 - Error envelope consistent across failures
 - Audit events recorded for relevant reads/writes
@@ -286,7 +325,7 @@ Optional: `TESTING.md`, time breakdown.
 
 ---
 
-## 11) Change Control During Implementation
+## 12) Change Control During Implementation
 If a frozen contract needs change:
 1. Update this file first
 2. Note reason in a short “Contract Change Note” section in README
