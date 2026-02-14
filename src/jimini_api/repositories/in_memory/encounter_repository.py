@@ -20,6 +20,26 @@ class InMemoryEncounterRepository:
                 return item
         return None
 
+    def list_filtered(
+        self,
+        *,
+        provider_id: UUID | None = None,
+        patient_id: UUID | None = None,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+    ) -> list[Encounter]:
+        items = self._items
+        if provider_id is not None:
+            items = [item for item in items if item.provider_id == provider_id]
+        if patient_id is not None:
+            items = [item for item in items if item.patient_id == patient_id]
+        if start_date is not None:
+            items = [item for item in items if item.encounter_date >= start_date]
+        if end_date is not None:
+            items = [item for item in items if item.encounter_date <= end_date]
+
+        return sorted(items, key=lambda item: (item.encounter_date, str(item.encounter_id)))
+
     def find_duplicate(
         self,
         *,

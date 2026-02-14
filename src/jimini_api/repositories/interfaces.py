@@ -14,6 +14,15 @@ class EncounterRepository(Protocol):
 
     def get_by_id(self, encounter_id: UUID) -> Encounter | None: ...
 
+    def list_filtered(
+        self,
+        *,
+        provider_id: UUID | None = None,
+        patient_id: UUID | None = None,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+    ) -> list[Encounter]: ...
+
     def find_duplicate(
         self,
         *,
