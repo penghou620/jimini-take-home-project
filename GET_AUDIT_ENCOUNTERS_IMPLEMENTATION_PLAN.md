@@ -1,47 +1,66 @@
-# GET /audit/encounters — Implementation Plan (Planning Only)
+# GET /audit/encounters — Deep Implementation Blueprint (Planning Only)
 
-> Status: **Planning document only**. No code changes are included in this plan.
-
-## 1) Goal
-Implement `GET /audit/encounters` for compliance visibility over encounter access events, with optional date-range filtering and optional encounter scoping.
-
-This endpoint should let reviewers verify:
-- who accessed what (`actorId`, `resourceId`)
-- when (`timestamp`)
-- what action (`encounter.create|encounter.update|encounter.read|encounter.list`)
+> Status: **Planning document only**. This file defines implementation details but does **not** include code changes.
 
 ---
 
-## 2) Contract (Target)
+## 1) Goal & Scope
+
+Implement `GET /audit/encounters` as the compliance query endpoint for audit records produced by encounter operations.
+
+### Primary objective
+Expose a deterministic, validated, authenticated read API that answers:
+- **Who** acted (`actorId`)
+- **What** action occurred (`action`)
+- **On what** resource (`resourceId`, `resourceType`)
+- **When** (`timestamp`)
+- **Result** (`outcome`)
+
+### In-scope
+- Authenticated route
+- Query validation at API boundary
+- Optional filtering by `startDate`, `endDate`, `encounterId`
+- Stable ordering
+- Consistent response envelope
+
+### Out-of-scope (for this endpoint)
+- Pagination (unless later re-frozen)
+- Cross-resource audit querying beyond encounters
+- Rich RBAC/claims-based authorization
+- External SIEM integration
+
+---
+
+## 2) API Contract (Frozen Target)
 
 ### Route
 - `GET /audit/encounters`
 
-### Auth
-- Required header: `x-api-key`
-- Uses existing `require_api_key` middleware
+### Required headers
+- `x-api-key: <token>`
 
-### Query params (optional)
-- `startDate` (ISO-8601)
-- `endDate` (ISO-8601)
-- `encounterId` (UUID)
+### Query params (all optional)
+- `startDate` — ISO-8601 datetime with timezone
+- `endDate` — ISO-8601 datetime with timezone
+- `encounterId` — UUID string
 
-### Validation rules
-- `startDate` / `endDate` must be valid ISO timestamps with timezone
-- if both provided: `startDate <= endDate`
-- `encounterId` must be valid UUID
+### Query semantics
+- `startDate` only: include events where `timestamp >= startDate`
+- `endDate` only: include events where `timestamp <= endDate`
+- both: inclusive interval; reject if `startDate > endDate`
+- `encounterId`: include events where `resourceId == encounterId`
 
-### Success response (`200`)
+### Success response: `200 OK`
 ```json
 {
   "items": [
     {
-      "auditId": "uuid",
-      "timestamp": "ISO-8601",
-      "actorId": "uuid",
+      "auditId": "9c2220b0-b8e7-4f74-bb84-2c96fdb5fe04",
+      "timestamp": "2026-02-14T14:02:00.000Z",
+      "actorId": "f2c8b59d-b9ef-4206-8f80-6e8cdd50b4ea",
       "action": "encounter.read",
       "resourceType": "encounter",
-      "resourceId": "uuid-or-*",
+      "resourceId": "3f7c2f4a-4d2e-4f93-b1f8-2a35f7fa2f11",
       "outcome": "success"
     }
   ],
@@ -50,132 +69,344 @@ This endpoint should let reviewers verify:
 ```
 
 ### Error responses
-- `400` for invalid query shape/date range/uuid
-- `401` for missing or invalid API key
-- `500` generic internal error envelope
+- `400 VALIDATION_ERROR` — malformed query values / invalid date range
+- `401 UNAUTHORIZED` — missing/invalid API key
+- `500 INTERNAL_ERROR` — unexpected server error (generic message)
 
-Error envelope remains the existing unified structure.
-
----
-
-## 3) Architecture Placement
-
-### API layer
-- New route handler in `src/jimini_api/api/audit.py`
-- Register blueprint in `src/jimini_api/app.py`
-
-### Schema layer
-- Add audit query/response schemas in `src/jimini_api/schemas/audit.py`
-  - `ListAuditQueryParams`
-  - `AuditEventResponse`
-  - `ListAuditResponse`
-
-### Service layer
-- Extend `EncounterService` *or* add focused `AuditService`.
-- Recommended for clarity: **add `AuditService`** with read-only audit query behavior.
-
-### Repository layer
-- Extend `AuditRepository` interface with:
-  - `list_filtered(start_date, end_date, encounter_id)`
-- Implement in in-memory repository:
-  - `src/jimini_api/repositories/in_memory/audit_repository.py`
+Error payload stays on existing envelope:
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed",
+    "details": [
+      { "field": "encounterId", "issue": "Invalid UUID" }
+    ]
+  }
+}
+```
 
 ---
 
-## 4) Data & Filtering Semantics
+## 3) Entity & Model Definitions
 
-### Base source
-- Query existing in-memory audit event store.
+## 3.1 Domain entity (already exists)
+`AuditEvent` model represents stored audit records.
 
-### Filter semantics
-- If `encounterId` provided: include only events where `resource_id == encounterId`
-- Date range filters apply to event `timestamp` inclusively:
-  - start only: `timestamp >= startDate`
-  - end only: `timestamp <= endDate`
-  - both: inclusive closed interval
+Expected fields:
+- `audit_id: UUID`
+- `timestamp: datetime` (timezone-aware, UTC normalized)
+- `actor_id: UUID`
+- `action: Literal["encounter.create", "encounter.update", "encounter.read", "encounter.list"]`
+- `resource_type: Literal["encounter"]`
+- `resource_id: str` (UUID string or `"*"` for list-level events)
+- `outcome: Literal["success", "failure"]`
+- `changes: Optional[dict]`
 
-### Ordering
-- Return by `timestamp` ascending for deterministic tests.
+## 3.2 API query model (new)
+`ListAuditQueryParams` (Pydantic)
 
-### No extra audit-on-audit
-- Do **not** record additional audit events for querying the audit endpoint itself (avoid recursion/noise unless explicitly required later).
+Fields:
+- `startDate: datetime | None`
+- `endDate: datetime | None`
+- `encounterId: UUID | None`
 
----
+Validation:
+1. `startDate` and `endDate` must include timezone
+2. if both provided, `startDate <= endDate`
+3. forbid unknown query keys (`extra="forbid"`)
 
-## 5) Detailed Work Plan (When Implementing)
+## 3.3 API response models (new)
+`AuditEventResponse`:
+- `auditId: UUID`
+- `timestamp: datetime`
+- `actorId: UUID`
+- `action: str`
+- `resourceType: str`
+- `resourceId: str`
+- `outcome: str`
 
-1. **Create schema file** (`schemas/audit.py`)
-   - Pydantic models for query parsing and response serialization.
-2. **Extend repository interface**
-   - Add `list_filtered(...)` to `AuditRepository` protocol.
-3. **Add in-memory implementation support**
-   - Implement filtering + stable sort in `InMemoryAuditRepository`.
-4. **Add service method**
-   - Query validation (or rely on schema), invoke repository, return events.
-5. **Add API route**
-   - Parse query via schema; map validation errors to existing `RequestValidationError`.
-   - Return `{"items": ..., "count": ...}`.
-6. **Register new blueprint in app factory**.
-7. **Add tests** (see section 6).
-8. **Update README** with endpoint usage examples.
+`ListAuditResponse`:
+- `items: list[AuditEventResponse]`
+- `count: int`
 
----
-
-## 6) Test Plan (Critical)
-
-### A) Happy path
-- Given seeded events, `GET /audit/encounters` returns all items + correct `count`.
-
-### B) Date range filtering
-- `startDate/endDate` narrow subset correctly.
-- invalid range (`startDate > endDate`) returns `400` with validation details.
-
-### C) encounterId filtering
-- only events for that encounter returned.
-
-### D) Auth enforcement
-- missing key => `401`
-- invalid key => `401`
-
-### E) Validation
-- invalid `encounterId` format => `400`
-- invalid datetime => `400`
-
-### F) PHI safety
-- ensure response carries audit metadata only (no raw encounter payload)
-- ensure failure path does not leak secrets/PHI (existing global handler behavior)
+Design choice: omit `changes` in list response unless explicitly needed; keeps payload concise and stable for take-home.
 
 ---
 
-## 7) Edge Cases to Handle
-- Empty audit store => `{ "items": [], "count": 0 }`
-- Filters matching nothing => empty list with `200`
-- `encounterId` present with wildcard list events (`resourceId == "*"`) => exclude wildcard unless future requirement changes
-- Timezone normalization: convert internally to UTC-aware datetime for comparisons
+## 4) Layered Architecture & Responsibilities
+
+## 4.1 API layer (`api/audit.py`)
+Responsibilities:
+- authenticate via existing decorator
+- parse query args into schema model
+- convert Pydantic `ValidationError` into `RequestValidationError`
+- invoke service
+- serialize domain events to response schema
+- return `(jsonify(body), 200)`
+
+No business logic here beyond shape conversion and orchestration.
+
+## 4.2 Service layer (`services/audit_service.py` recommended)
+Responsibilities:
+- perform business-level invariants (if not fully covered by schema)
+- call repository filter methods
+- enforce deterministic ordering contract (if repository does not)
+- no Flask globals/context usage
+
+Method signature (proposed):
+```py
+list_audit_events(
+    *,
+    actor_id: UUID,
+    start_date: datetime | None,
+    end_date: datetime | None,
+    encounter_id: UUID | None,
+) -> list[AuditEvent]
+```
+
+`actor_id` is included for future policy checks/audit-on-audit decisions; can be unused initially.
+
+## 4.3 Repository interface (`repositories/interfaces.py`)
+Extend `AuditRepository` with:
+```py
+def list_filtered(
+    *,
+    start_date: datetime | None = None,
+    end_date: datetime | None = None,
+    encounter_id: UUID | None = None,
+) -> list[AuditEvent]: ...
+```
+
+## 4.4 In-memory repository implementation
+In `repositories/in_memory/audit_repository.py`:
+- iterate in-memory list
+- apply filters with AND semantics
+- compare timestamps in UTC-aware form
+- if `encounter_id` provided, match exact `resource_id == str(encounter_id)`
+- return sorted by `(timestamp, audit_id)` for stable deterministic output
+
+Tie-break by `audit_id` prevents flaky ordering when timestamps collide.
 
 ---
 
-## 8) Compatibility Notes
-- Keep response envelope/style consistent with existing endpoints.
-- Keep error handling path aligned with `core/error_handlers.py`.
-- Keep architecture testable via repository abstraction (no Flask globals inside repository/service logic).
+## 5) Detailed Request Flow (Step-by-Step)
+
+1. Request enters `GET /audit/encounters`.
+2. `require_api_key` validates token and sets `g.actor_id`.
+3. Route extracts raw query args (`startDate`, `endDate`, `encounterId`).
+4. Route validates via `ListAuditQueryParams`.
+   - On error: raise `RequestValidationError(details)`.
+5. Route calls `AuditService.list_audit_events(...)`.
+6. Service calls `audit_repo.list_filtered(...)`.
+7. Repository filters and sorts in-memory events.
+8. Service returns list of `AuditEvent`.
+9. Route maps each domain record to `AuditEventResponse`.
+10. Return `{"items": [...], "count": len(items)}` with `200`.
 
 ---
 
-## 9) Risks and Mitigations
-- **Risk:** ambiguous whether list-level (`resourceId='*'`) events should appear when filtering by encounter.
-  - **Mitigation:** freeze behavior now: `encounterId` filter returns only exact `resourceId` matches.
-- **Risk:** datetime parsing inconsistencies.
-  - **Mitigation:** centralize in Pydantic query model with timezone-required validators.
-- **Risk:** contract drift between docs/tests/code.
-  - **Mitigation:** update checklist + contract freeze and add explicit tests for each query param.
+## 6) Filtering Logic Specification
+
+Let event set be `E`.
+
+Predicate per event `e`:
+```text
+matches(e) =
+  (startDate is None or e.timestamp >= startDate)
+  AND
+  (endDate is None or e.timestamp <= endDate)
+  AND
+  (encounterId is None or e.resource_id == str(encounterId))
+```
+
+Result:
+```text
+R = sort_asc([e in E where matches(e)], key=(timestamp, audit_id))
+```
+
+### Wildcard behavior
+For list events with `resource_id == "*"`:
+- included when `encounterId` filter is absent
+- excluded when `encounterId` is provided (exact match rule)
 
 ---
 
-## 10) Acceptance Criteria (for eventual implementation)
-- Endpoint exists and is authenticated.
-- Query validation enforced with consistent 400 envelope.
-- Optional filters (`startDate`, `endDate`, `encounterId`) all work and are test-covered.
-- Deterministic response shape and ordering.
-- No PHI leakage via error handling/logs.
-- Reviewer can run tests and verify behavior quickly.
+## 7) Error Taxonomy & Mapping
+
+## 7.1 Validation failures (`400`)
+Scenarios:
+- malformed `encounterId`
+- malformed date
+- naive datetime (missing tz)
+- `startDate > endDate`
+- unsupported extra query keys
+
+Standard code:
+- `VALIDATION_ERROR`
+
+Details format:
+- list of `{ field, issue }`
+
+## 7.2 Authentication failures (`401`)
+Scenarios:
+- missing `x-api-key`
+- invalid key
+
+Standard code:
+- `UNAUTHORIZED`
+
+## 7.3 Unexpected runtime errors (`500`)
+Examples:
+- programming error, serialization error, repository exception
+
+Standard code:
+- `INTERNAL_ERROR`
+- generic message only; no stack traces in response
+
+---
+
+## 8) Security & Compliance Notes
+
+1. **No PHI in logs**
+   - This endpoint should not log raw payloads (query contains no PHI except potential encounterId context).
+   - Use existing sanitized logging discipline.
+
+2. **No secret leakage**
+   - Never include API keys in logs/errors.
+
+3. **Least disclosure**
+   - Response includes only audit metadata, not encounter clinical payloads.
+
+4. **Audit recursion policy**
+   - Do not emit new audit entries for reading audit endpoint itself (prevents noisy self-referential chain).
+
+---
+
+## 9) Concrete File-Level Plan
+
+## 9.1 New files
+- `src/jimini_api/api/audit.py`
+- `src/jimini_api/schemas/audit.py`
+- `src/jimini_api/services/audit_service.py` (preferred)
+- `tests/test_audit_encounters_get.py`
+
+## 9.2 Modified files
+- `src/jimini_api/app.py` (register `audit_bp` + service wiring)
+- `src/jimini_api/repositories/interfaces.py` (add `list_filtered`)
+- `src/jimini_api/repositories/in_memory/audit_repository.py` (implement `list_filtered`)
+- optionally `src/jimini_api/services/__init__.py`, `schemas/__init__.py`, `api/__init__.py`
+- `README.md` (endpoint doc + sample requests)
+
+---
+
+## 10) Test Cases (Deep Matrix)
+
+## 10.1 Happy path
+1. **Returns seeded events with count**
+   - Seed 3 audit events
+   - Call endpoint without filters
+   - Assert `200`, `count == 3`, `len(items) == 3`
+
+2. **Deterministic ordering**
+   - Seed out-of-order timestamps
+   - Assert response sorted ascending by timestamp (and stable tie-break)
+
+## 10.2 Date filtering
+3. `startDate` only includes lower-bounded events
+4. `endDate` only includes upper-bounded events
+5. `startDate + endDate` inclusive interval returns exact expected subset
+6. `startDate > endDate` returns `400 VALIDATION_ERROR`
+
+## 10.3 encounterId filtering
+7. valid `encounterId` returns only matching `resourceId`
+8. with no matches returns `200` empty list
+9. ensures wildcard `resourceId="*"` excluded when `encounterId` present
+
+## 10.4 Validation
+10. invalid `encounterId` format -> `400`
+11. invalid datetime string -> `400`
+12. datetime without timezone -> `400`
+13. unknown query key (`foo=bar`) -> `400` if `extra="forbid"` applied
+
+## 10.5 Auth
+14. missing API key -> `401`
+15. invalid API key -> `401`
+
+## 10.6 Failure hygiene
+16. injected exception path -> `500` generic envelope
+17. assert no secrets/PHI leak in response body/log capture
+
+---
+
+## 11) Example Test Data Fixtures
+
+Use explicit fixed UUIDs and timestamps:
+- encounter A: `11111111-1111-4111-8111-111111111111`
+- encounter B: `22222222-2222-4222-8222-222222222222`
+- actor: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa`
+
+Timestamps:
+- `2026-02-14T10:00:00Z`
+- `2026-02-15T10:00:00Z`
+- `2026-02-16T10:00:00Z`
+
+This makes expected-subset assertions straightforward and deterministic.
+
+---
+
+## 12) Performance Considerations (Current & Future)
+
+### In-memory (current)
+- Complexity: O(n) filter + O(n log n) sort
+- Acceptable for take-home scale
+
+### Postgres (future)
+- push filters/sort to DB query
+- indexes to consider:
+  - `(resource_id, timestamp)`
+  - `(actor_id, timestamp)`
+  - `(timestamp)`
+
+---
+
+## 13) Common Pitfalls to Avoid
+
+1. Parsing query args manually without schema => inconsistent 400 details.
+2. Returning unsorted data => flaky tests.
+3. Mixing timezone-aware and naive datetime => runtime comparison errors.
+4. Logging raw headers/query unredacted.
+5. Coupling service to Flask request context.
+6. Returning internal snake_case keys instead of contract camelCase response fields.
+
+---
+
+## 14) Acceptance Criteria (Implementation-Ready)
+
+This endpoint is considered complete when:
+1. Route exists and is auth-protected.
+2. Query validation fully enforced with clear 400 details.
+3. All filters work correctly with deterministic ordering.
+4. Response contract exactly matches documented shape.
+5. Auth failures and unexpected failures map to standard error envelope.
+6. Test suite includes the critical cases above and passes reliably.
+7. README includes usage examples and notes on production deltas.
+
+---
+
+## 15) Suggested cURL Examples (for README later)
+
+```bash
+curl -s -H "x-api-key: $API_KEY" \
+  "http://localhost:5000/audit/encounters"
+```
+
+```bash
+curl -s -H "x-api-key: $API_KEY" \
+  "http://localhost:5000/audit/encounters?startDate=2026-02-14T00:00:00Z&endDate=2026-02-16T23:59:59Z"
+```
+
+```bash
+curl -s -H "x-api-key: $API_KEY" \
+  "http://localhost:5000/audit/encounters?encounterId=11111111-1111-4111-8111-111111111111"
+```
