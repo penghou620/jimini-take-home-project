@@ -81,6 +81,29 @@
 - [ ] Coverage report
 - [ ] `TESTING.md` with scenario matrix + roadmap
 
+## Traceability Matrix (Requirements → Checklist Coverage)
+
+| Source Requirement | Covered In Checklist |
+|---|---|
+| Choose ONE assignment | Core Product Scope → “Build one assignment end-to-end (Assignment 1 selected)” |
+| Assignment 1: `POST /encounters` create + validation + response | Assignment 1 API Endpoints → `POST /encounters` sub-items |
+| Assignment 1: `GET /encounters/:encounterId` retrieve specific encounter | Assignment 1 API Endpoints → `GET /encounters/:encounterId` |
+| Assignment 1: filtering capabilities (date/provider/patient) | Assignment 1 API Endpoints → `GET /encounters` (per clarified interpretation) |
+| Assignment 1: `GET /audit/encounters` + access trail + date range | Assignment 1 API Endpoints → `GET /audit/encounters` sub-items |
+| Assignment 1 data model fields (`encounterId`, `patientId`, `providerId`, `encounterDate`, `encounterType`, `clinicalData`, metadata) | Assignment 1 Data Model section |
+| Security: PHI redaction in logs | Security (Critical) → PHI redaction layer + no PHI in logs |
+| Security: request validation at boundaries | Security (Critical) → schema validation at API boundaries |
+| Security: authentication implemented | Security (Critical) → authentication implemented and documented |
+| Software design focus (separation, validation strategy, error handling, extensibility, testability) | Design Quality Expectations + Security/Testing sections |
+| Storage may be in-memory | Ambiguities / Assumptions → in-memory audit scope note |
+| Testing minimum 2–3 critical tests | Testing Deliverables → first item |
+| Testing strategy write-up (what tested, next prioritized tests, testability approach) | Testing Deliverables → strategy write-up sub-items |
+| README required sections (setup/run/tests/design/trade-offs/production/testing philosophy) | Documentation Deliverables → README checklist |
+| Deliverables: runnable code, tests, docs, good commit hygiene | Core Product Scope + Testing Deliverables + Documentation Deliverables + Submission Readiness |
+| Submission: GitHub repo link + local runnable | Submission Readiness section |
+| Evaluation criteria (code quality, design, security/reliability, docs) | Must-Have sections collectively map to each criterion |
+| Optional bonuses (`TESTING.md`, extra tests, integration examples, coverage) | Nice-to-Have section |
+
 ## Ambiguities / Assumptions
 - Filtering interpretation: `GET /encounters` will support query filters (e.g., provider/date range/patient), and `GET /encounters/:encounterId` will strictly return a single record by ID.
 - Audit scope: since storage is in-memory, audit trail will track reads to encounter endpoints during process lifetime.
