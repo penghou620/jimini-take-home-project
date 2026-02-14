@@ -18,6 +18,7 @@
   - [ ] Returns detailed, actionable validation errors
 - [ ] `GET /encounters/:encounterId`
   - [ ] Returns specific encounter by ID
+- [ ] `GET /encounters`
   - [ ] Supports filtering capabilities (date range, provider, patient)
 - [ ] `GET /audit/encounters`
   - [ ] Returns access audit trail
@@ -76,7 +77,7 @@
 - [ ] `TESTING.md` with scenario matrix + roadmap
 
 ## Ambiguities / Assumptions
-- Filtering note: requirement text places filtering under `GET /encounters/:encounterId`; implementation will support query params where meaningful while preserving exact-ID lookup semantics.
+- Filtering interpretation: `GET /encounters` will support query filters (e.g., provider/date range/patient), and `GET /encounters/:encounterId` will strictly return a single record by ID.
 - Audit scope: since storage is in-memory, audit trail will track reads to encounter endpoints during process lifetime.
 - Authentication: API key middleware is sufficient for take-home unless interviewer requests stronger auth.
 - PHI redaction: `patientId` and any obvious patient-identifying fields in structured payloads/log metadata will be sanitized by logger helper.
