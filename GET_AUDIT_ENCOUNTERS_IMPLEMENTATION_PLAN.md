@@ -99,7 +99,7 @@ Expected fields:
 - `actor_id: UUID`
 - `action: Literal["encounter.create", "encounter.update", "encounter.read", "encounter.list"]`
 - `resource_type: Literal["encounter"]`
-- `resource_id: str` (UUID string or `"*"` for list-level events)
+- `resource_id: str` (required, non-null, non-empty; UUID string or `"*"` for list-level events)
 - `outcome: Literal["success", "failure"]`
 - `changes: Optional[dict]`
 
@@ -131,6 +131,9 @@ Validation:
 - `count: int`
 
 Design choice: omit `changes` in list response unless explicitly needed; keeps payload concise and stable for take-home.
+
+Additional invariant:
+- `resourceId` is mandatory in every response item and must never be `null`.
 
 ---
 
@@ -241,6 +244,7 @@ Scenarios:
 - naive datetime (missing tz)
 - `startDate > endDate`
 - unsupported extra query keys
+- defensive data-integrity guard: reject/skip malformed audit records with null/empty `resource_id` (should not happen if write-path invariants are enforced)
 
 Standard code:
 - `VALIDATION_ERROR`
@@ -336,6 +340,7 @@ Standard code:
 ## 10.6 Failure hygiene
 16. injected exception path -> `500` generic envelope
 17. assert no secrets/PHI leak in response body/log capture
+18. enforce `resourceId` non-null invariant in returned items (and add a guard test for malformed seeded data if repository can be corrupted in tests)
 
 ---
 
