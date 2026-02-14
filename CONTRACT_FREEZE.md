@@ -46,8 +46,8 @@ Create an encounter.
   - `follow_up`
   - `treatment_session`
 - `clinicalData`: required JSON object (flexible structure)
-- Duplicate prevention (demo constraint): reject duplicates for same `(encounterDate, encounterType)` with `409 Conflict`.
-  - Note: this unique constraint is a simplified demonstration of duplicate-avoidance logic for the take-home.
+- Duplicate prevention (demo constraint): reject duplicates for same `(patientId, providerId, encounterDate, encounterType)` with `409 Conflict`.
+  - Note: this composite unique constraint is a simplified demonstration of duplicate-avoidance logic for the take-home.
 
 **Success response** — `201 Created`
 ```json
@@ -228,7 +228,7 @@ All non-2xx responses use:
 - `400` → validation/query contract errors
 - `401` → missing/invalid API key
 - `404` → encounter not found
-- `409` → duplicate encounter constraint violation (`encounterDate` + `encounterType` demo unique rule)
+- `409` → duplicate encounter constraint violation (`patientId` + `providerId` + `encounterDate` + `encounterType` demo unique rule)
 - `500` → unexpected server errors (generic message only)
 
 Rule: error responses must be actionable but must not expose stack traces, secrets, or PHI.
