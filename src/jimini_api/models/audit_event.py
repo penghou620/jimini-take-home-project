@@ -11,7 +11,7 @@ class AuditEvent:
     audit_id: UUID
     timestamp: datetime
     actor_id: UUID
-    action: Literal["encounter.create", "encounter.update", "encounter.read", "encounter.list"]
+    action: Literal["encounter.create", "encounter.read"]
     resource_type: Literal["encounter"]
     resource_id: str
     outcome: Literal["success", "failure"]
