@@ -120,6 +120,5 @@ def test_get_audit_encounters_skips_malformed_null_resource_id(
     assert response.status_code == 200
     body = response.get_json()
     assert all(
-        item["resourceId"] is not None and item["resourceId"] != ""
-        for item in body["items"]
+        item["resourceId"] is not None and item["resourceId"] != "" for item in body["items"]
     )

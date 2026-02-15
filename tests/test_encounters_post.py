@@ -3,9 +3,7 @@ from __future__ import annotations
 from flask.testing import FlaskClient
 
 
-def test_post_encounter_validation_error(
-    client: FlaskClient, auth_headers: dict[str, str]
-) -> None:
+def test_post_encounter_validation_error(client: FlaskClient, auth_headers: dict[str, str]) -> None:
     payload = {
         "patientId": "not-a-uuid",
         "providerId": "8d9f9b7a-f0a6-4aa6-9c73-d9d0114fb3f4",

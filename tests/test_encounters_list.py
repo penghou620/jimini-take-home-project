@@ -70,8 +70,7 @@ def test_get_encounters_filters_and_per_encounter_audit(
     assert body["count"] == 2
     assert len(body["items"]) == 2
     assert all(
-        item["providerId"] == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"
-        for item in body["items"]
+        item["providerId"] == "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1" for item in body["items"]
     )
 
     dates = [item["encounterDate"] for item in body["items"]]

@@ -2,11 +2,11 @@
 
 Flask-based implementation of **Assignment 1** from `proj-requirements.md`.
 
-This project focuses on:
+This submission focuses on:
 - secure API boundaries for PHI-adjacent workflows,
 - predictable validation + error responses,
 - clean separation between API, service, and repository layers,
-- fast, deterministic tests.
+- deterministic tests for critical behaviors.
 
 ---
 
@@ -26,15 +26,15 @@ uv sync
 PYTHONPATH=src uv run flask --app jimini_api.app run --debug
 ```
 
-The API will be available at `http://127.0.0.1:5000` by default.
+API base URL: `http://127.0.0.1:5000`
 
-### 3) Auth header
+### 3) Authentication
 All assignment endpoints require:
 ```http
 x-api-key: dev-token
 ```
 
-You can override the token:
+Override default token:
 ```bash
 export API_AUTH_TOKEN="your-token"
 ```
@@ -62,15 +62,13 @@ uv run mypy src
 - `POST /encounters`
   - Validates request body
   - Creates encounter with generated ID + metadata
-  - Enforces duplicate protection on:
-    - `patientId`
-    - `providerId`
-    - `encounterDate`
-    - `encounterType`
+  - Enforces duplicate protection on `(patientId, providerId, encounterDate, encounterType)`
 - `GET /encounters/<encounterId>`
   - Fetches a single encounter by ID
+  - Writes successful-read audit event
 - `GET /encounters`
   - Supports filtering by `providerId`, `patientId`, `startDate`, `endDate`
+  - Writes read audit events for returned encounters
 
 ### Audit APIs
 - `GET /audit/encounters`
@@ -115,22 +113,22 @@ curl 'http://127.0.0.1:5000/audit/encounters?startDate=2026-02-01T00:00:00Z&endD
 
 ---
 
-## Design Decisions
+## Design Decisions and Trade-offs
 
-### 1) Layered architecture
-- **API layer**: Flask routes + schema parsing
-- **Service layer**: business rules (duplicate prevention, audit intent)
-- **Repository layer**: storage abstraction with in-memory implementation
+### 1) Layered architecture (API → service → repository)
+- API layer: Flask routes + Pydantic parsing
+- Service layer: duplicate prevention, read/create audit behavior
+- Repository layer: persistence interfaces + in-memory implementations
 
-Why: keeps endpoint logic small, and business rules testable without HTTP coupling.
+**Trade-off:** slightly more code upfront, but testability and storage swap flexibility improve significantly.
 
-### 2) Validation at boundaries
-Pydantic schemas validate request bodies/query parameters before business logic.
+### 2) In-memory persistence + repository abstraction
+The assignment implementation is intentionally in-memory, but services depend on repository interfaces.
 
-Why: catches malformed input early and returns consistent `400 VALIDATION_ERROR` envelopes.
+**Trade-off:** no persistent durability in demo mode, but lower complexity for time-boxed delivery and clean path to Postgres.
 
 ### 3) Uniform error envelope
-All handled errors return a shared shape:
+All handled errors use a shared shape:
 ```json
 {
   "error": {
@@ -141,61 +139,82 @@ All handled errors return a shared shape:
 }
 ```
 
-Why: predictable API behavior for clients and easier test assertions.
+**Trade-off:** strict consistency for clients vs slightly more plumbing in handlers.
 
-### 4) PHI-conscious logging
-Request logging intentionally avoids sensitive payload logging on encounter/audit routes and includes redaction utilities.
+### 4) Validation at request boundaries
+Pydantic validates bodies and query parameters before service logic.
 
-Why: assignment requires prevention of PHI leakage in logs.
+**Trade-off:** explicit schema code, but safer and more predictable endpoint behavior.
 
-### 5) In-memory Unit-of-Work abstraction
-The code uses repository interfaces and an in-memory unit-of-work implementation.
+---
 
-Why: keeps the assignment lightweight while making a DB-backed swap straightforward.
+## HIPAA-Oriented Safety Decisions
+
+- API request logging avoids payload logging on `/encounters` and `/audit/encounters` routes.
+- Redaction utility sanitizes sensitive fields where metadata/query logging can occur.
+- Error responses intentionally avoid stack traces and internal implementation details.
+- Authentication is required on assignment endpoints via `x-api-key`.
+
+> Note: this is HIPAA-conscious engineering in a take-home scope, not a full HIPAA compliance certification package.
 
 ---
 
 ## Testing Philosophy
 
-### What I tested (critical behaviors)
+### What was tested (and why)
 1. **Encounter create + validation + duplicate prevention**
-   - ensures API contract correctness and duplicate business rule enforcement.
-2. **Encounter retrieval/list filtering**
-   - verifies deterministic filtering behavior and query validation.
-3. **Security/logging behavior**
-   - confirms unauthorized flows are handled and PHI-safe logging expectations are enforced.
-4. **Audit endpoint behavior**
-   - validates audit query behavior and response shape.
+   - highest-risk contract correctness path.
+2. **Encounter retrieval/list filtering + edge validation**
+   - verifies key query semantics and deterministic behavior.
+3. **Audit endpoint filtering and response shape**
+   - validates required audit-read capability.
+4. **Security/logging behavior**
+   - checks unauthorized access behavior and PHI-redaction expectations.
 
-### Why this test mix
-It prioritizes highest-risk areas for a healthcare-adjacent API: correctness at input boundaries, security controls, and compliance-oriented observability.
+### Why this mix
+It prioritizes reliability in healthcare-adjacent API risks: input boundaries, auth behavior, auditability, and leak prevention.
 
-### With more time, I would add
-1. DB-backed integration tests (transactionality + indexes)
-2. Concurrency race tests around duplicate encounter creation
-3. Contract tests against an OpenAPI spec
-4. Performance checks for filtered list/audit queries
+### If given more time (prioritized)
+1. Postgres-backed integration tests (transactions + constraints)
+2. Concurrency tests around duplicate creation races
+3. Contract tests generated from OpenAPI
+4. Load/performance tests for filtered list and audit paths
+
+### Current quality snapshot
+- `pytest`: passing
+- `ruff`: passing
+- `mypy`: passing
+- coverage: `93%` total
 
 ---
 
-## Production Considerations / Trade-offs
+## Assumptions and Contract Notes
 
-This submission intentionally uses in-memory storage to fit take-home scope. For production, I would:
-- move to Postgres with strict migration management,
+- Endpoint interpretation: `GET /encounters/:encounterId` = single-record fetch; `GET /encounters` = filtering/list.
+- In-memory storage is acceptable for take-home scope.
+- Authentication uses a seeded API key identity for demonstration.
+- Duplicate prevention is enforced at application layer in this implementation.
+- Metadata fields are returned as `created_at`, `updated_at`, `created_by` top-level fields in response.
+
+---
+
+## Production Considerations (Not Implemented Here)
+
+For production hardening, I would:
+- move persistence to Postgres + migrations,
 - enforce DB-level unique constraints for duplicate prevention,
-- add structured audit persistence + retention policy,
-- add request tracing/metrics (latency, error rate, auth failures),
-- add stronger secret handling + key rotation,
-- harden deployment settings (no debug, stricter CORS/network policies).
+- add key management/rotation and stronger authN/authZ,
+- add structured metrics/tracing and alerting,
+- implement retention/archival and stronger audit controls,
+- tighten deployment defaults (debug off, stricter network and secret handling).
 
 ---
 
-## Repository Notes
+## Requirement Verification Artifacts
 
-Additional planning artifacts are included for traceability:
 - `CONTRACT_FREEZE.md`
 - `REQUIREMENTS_CHECKLIST.md`
+- `MUST_HAVE_VERIFICATION.md`
 - `GAP_REPORT.md`
-- `IMPLEMENTATION_PLAN.md`
 
-These document requirement interpretation and implementation decisions made during the exercise.
+These documents capture requirement interpretation, change control decisions, and final verification evidence for reviewer traceability.

@@ -3,6 +3,8 @@
 ## Status
 - Source reviewed end-to-end: `proj-requirements.md`
 - Assignment selected: **Assignment 1 — HIPAA-Compliant Patient Encounter API** (recommended option)
+- Final QA pass executed on 2026-02-14 against this checklist + `CONTRACT_FREEZE.md`
+- Verification report: `MUST_HAVE_VERIFICATION.md` (all code/doc must-haves satisfied; external repo-link publishing remains operational)
 
 ## Must-Have (Blocking)
 
