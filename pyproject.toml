@@ -24,6 +24,12 @@ dev = [
 pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-q --cov=src --cov-report=term-missing"
+markers = [
+  "unit: pure unit tests (services, repositories, schemas, core)",
+  "integration: integration tests across multiple internal components",
+  "api: Flask HTTP contract tests",
+  "slow: intentionally slower tests",
+]
 
 [tool.ruff]
 line-length = 100
